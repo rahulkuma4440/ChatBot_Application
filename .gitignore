@@ -1,0 +1,21 @@
+# dependencies
+node_modules/
+*/node_modules/
+
+# environment variables (contain API keys — never commit)
+.env
+*/.env
+
+# prisma generated client
+*/prisma/generated/
+
+# build output
+*/dist/
+frontend/dist/
+
+# logs
+*.log
+npm-debug.log*
+
+# OS files
+.DS_Store
