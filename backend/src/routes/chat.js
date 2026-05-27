@@ -8,7 +8,7 @@ const router = Router();
 const redis = new Redis(process.env.REDIS_URL || 'redis://localhost:6379');
 
 router.post('/message', async (req, res) => {
-    const { message, sessionId, conversationHistory = [] } = req.body;
+    const { message, sessionId, conversationHistory = [], provider = 'groq' } = req.body;
     const currentSessionId = sessionId || uuidv4();
 
     try {
@@ -39,7 +39,7 @@ router.post('/message', async (req, res) => {
         const stream = await llmCall({
             messages,
             sessionId: currentSessionId,
-            model: 'llama-3.3-70b-versatile',
+            provider,
             stream: true,
         });
 

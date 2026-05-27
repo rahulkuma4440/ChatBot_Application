@@ -3,6 +3,7 @@ dotenv.config();
 
 import Redis from 'ioredis';
 import prisma from '../db/prismaClient.js';
+import { redactPII } from '../utils/piiRedactor.js';
 
 const redis=new Redis(process.env.REDIS_URL || 'redis://localhost:6379');
 
@@ -46,8 +47,8 @@ const processLog = async(log) => {
             totalTokens: log.totalTokens,
             status: log.status,
             errorMessage: log.errorMessage || null,
-            inputPreview: log.inputPreview || null,
-            outputPreview: log.outputPreview || null,
+            inputPreview: redactPII(log.inputPreview) || null,
+            outputPreview: redactPII(log.outputPreview) || null,
         },
     });
 };

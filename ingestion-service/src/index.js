@@ -14,7 +14,7 @@ app.use(express.json());
 
 app.get('/health', (req, res) => res.json({ status: 'ok', service: 'ingestion-service' }));
 
-app.use('/ingest', logRoutes);
+app.use('/stats', logRoutes);
 
 app.listen(PORT, () => {
   console.log(`Ingestion service running on http://localhost:${PORT}`);
