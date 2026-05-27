@@ -46,7 +46,15 @@ export const llmCall = async({messages, model='llama-3.3-70b-versatile', session
             timestamp: new Date().toISOString(),
         };
 
-        redis.xadd('inference-logs', '*', 'data', JSON.stringify(log)).catch(console.error);
+        redis.xadd(
+            'inference-logs', 
+            'MAXLEN',
+            '~',
+            10000,
+            '*', 
+            'data', 
+            JSON.stringify(log)
+        ).catch(console.error);
     }
 
     return response;

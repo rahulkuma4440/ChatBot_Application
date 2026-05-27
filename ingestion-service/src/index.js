@@ -2,6 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import logRoutes from './routes/logs.js';
+import consume from './consumer/redisConsumer.js';
 
 dotenv.config();
 
@@ -18,3 +19,5 @@ app.use('/ingest', logRoutes);
 app.listen(PORT, () => {
   console.log(`Ingestion service running on http://localhost:${PORT}`);
 });
+
+consume().catch(console.error);
