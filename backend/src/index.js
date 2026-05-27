@@ -10,7 +10,7 @@ const PORT=process.env.PORT || 4000;
 app.use(cors({ origin: ['http://localhost:3000', 'http://localhost:5173'] }));
 app.use(express.json());
 
-app.use('/health', (req, res) => res.status(200).json({ service: 'chatbot-backend'}));
+app.get('/health', (req, res) => res.status(200).json({ service: 'chatbot-backend'}));
 
 app.use('/api/chat', chatRoutes);
 

@@ -3,6 +3,7 @@ import { useState } from 'react'
 function MessageInput({ activeSessionId, setActiveSessionId, messages, setMessages, setConversations }) {
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
+  const [provider, setProvider] = useState('groq')
 
   const sendMessage = async () => {
     if (!input.trim() || loading) return
@@ -22,7 +23,7 @@ function MessageInput({ activeSessionId, setActiveSessionId, messages, setMessag
       const response = await fetch('http://localhost:4000/api/chat/message', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: currentInput, sessionId: activeSessionId, conversationHistory }),
+        body: JSON.stringify({ message: currentInput, sessionId: activeSessionId, conversationHistory, provider }),
       })
 
       const reader = response.body.getReader()
@@ -75,13 +76,28 @@ function MessageInput({ activeSessionId, setActiveSessionId, messages, setMessag
   }
 
   return (
-    <div style={{
-      display: 'flex',
-      padding: '16px',
-      borderTop: '1px solid #2a2a2a',
-      gap: '10px',
-      backgroundColor: '#121212',
-    }}>
+    <div style={{ backgroundColor: '#121212', borderTop: '1px solid #2a2a2a' }}>
+      <div style={{ padding: '8px 16px 0', display: 'flex', gap: '8px', alignItems: 'center' }}>
+        <span style={{ color: '#888', fontSize: '12px' }}>Provider:</span>
+        {['groq', 'openai'].map(p => (
+          <button
+            key={p}
+            onClick={() => setProvider(p)}
+            style={{
+              padding: '4px 12px',
+              borderRadius: '20px',
+              border: 'none',
+              cursor: 'pointer',
+              fontSize: '12px',
+              backgroundColor: provider === p ? '#0070f3' : '#2a2a2a',
+              color: '#fff',
+            }}
+          >
+            {p}
+          </button>
+        ))}
+      </div>
+      <div style={{ display: 'flex', padding: '10px 16px 16px', gap: '10px' }}>
       <textarea
         value={input}
         onChange={e => setInput(e.target.value)}
@@ -115,6 +131,7 @@ function MessageInput({ activeSessionId, setActiveSessionId, messages, setMessag
       >
         {loading ? '...' : 'Send'}
       </button>
+    </div>
     </div>
   )
 }
