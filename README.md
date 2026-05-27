@@ -157,3 +157,85 @@ JWT infrastructure is in the schema (`User` model, `bcryptjs`, `jsonwebtoken` de
 **Rate limiting and request queuing** — nothing prevents a user from flooding the backend with concurrent LLM calls. Adding a per-session request queue and a global rate limiter (e.g. `express-rate-limit`) would protect API quota and keep costs predictable.
 
 **Dockerise the stack** — a `docker-compose.yml` spinning up the backend, ingestion service, Postgres, and Redis would reduce the setup from four manual steps to one `docker compose up`, making it much easier to run locally or deploy.
+
+---
+
+## Architecture Notes
+
+### Ingestion Flow
+
+Every LLM response triggers a log event. The flow is:
+
+```
+Backend (chat.js)
+  │
+  ├── 1. Stream LLM tokens to client via SSE
+  ├── 2. Accumulate full response in memory
+  ├── 3. Save user + assistant messages to Postgres (blocking)
+  └── 4. redis.xadd('inference-logs', ...) ← fire-and-forget, non-blocking
+                │
+                ▼
+         Redis Stream
+         (key: inference-logs, capped at 10,000 entries with MAXLEN ~)
+                │
+                ▼
+         Ingestion Service — redisConsumer.js
+         ├── Consumer group: inference-group / consumer-1
+         ├── XREADGROUP BLOCK 5000ms — polls for new entries
+         ├── redactPII(inputPreview, outputPreview)
+         ├── prisma.inferenceLog.create(...)
+         └── XACK ← acknowledges message only after successful DB write
+```
+
+The backend treats step 4 as best-effort. If Redis is down, the log is silently dropped via `.catch(console.error)` — chat is unaffected. Inference logs are observability data, not user data, so this is an acceptable loss.
+
+---
+
+### Logging Strategy
+
+**What is logged:**
+Each LLM call produces one `InferenceLog` row containing: provider, model, latency in ms, prompt/completion/total token counts, status (`success` / `error`), and 100-character truncated previews of the input and output.
+
+**What is not logged:**
+Full message content is never stored in `InferenceLog`. Only a truncated preview, and that preview is PII-redacted before write. Full content lives in the `Message` table, which is a user-facing product concern — not an observability concern.
+
+**PII redaction happens in the ingestion service, not the backend.** This means the raw event in the Redis stream may briefly contain unredacted text. The assumption here is that Redis is an internal, trusted service. If that assumption changes (e.g. Redis is shared or cloud-hosted), redaction should be moved to the backend before the `xadd`.
+
+**Why truncate to 100 characters?**
+Log previews are for debugging failed or slow calls, not for auditing full conversations. Keeping them short bounds storage growth and minimises the surface area for data leaks.
+
+**Stream retention:**
+The Redis stream is capped at `MAXLEN ~ 10000`. The `~` modifier makes trimming approximate (more efficient than exact). At typical usage this represents thousands of sessions before any events are evicted, but there is no persistence guarantee — Redis is treated as a lossy buffer, not a source of truth.
+
+---
+
+### Scaling Considerations
+
+**Backend is stateless** — each request carries its own `sessionId` and `conversationHistory` in the body. Multiple backend instances can run behind a load balancer without any shared in-process state.
+
+**Redis Stream as a work queue** — because the ingestion service uses a consumer group (`XREADGROUP`), multiple consumer instances can be added to process logs in parallel. Each message is delivered to exactly one consumer. Scaling from one consumer to many requires no code changes — just start more instances with different `CONSUMER_NAME` values.
+
+**Postgres is the bottleneck** — both services write to the same Postgres instance. Under high load the `InferenceLog` insert path in the ingestion service will hit connection pool limits first. Mitigation options: increase pool size, batch inserts, or use a write-optimised store (e.g. TimescaleDB) for log data.
+
+**Frontend is a static Vite build** — it has no server-side state and can be deployed to any CDN or static host. API URLs (`localhost:4000`, `localhost:5001`) are currently hardcoded in the source; they would need to be driven by environment variables for a real deployment.
+
+**SSE connections are long-lived** — each active chat message holds an open HTTP connection for the duration of streaming. Under high concurrency this can exhaust file descriptors. Node.js handles this well up to a few thousand concurrent streams, but a reverse proxy with a connection limit (e.g. nginx's `worker_connections`) needs to be sized accordingly.
+
+---
+
+### Failure Handling Assumptions
+
+**Redis unavailable:**
+The backend catches `xadd` errors silently and continues. Chat works; inference logs are lost for that window. The ingestion service will crash-loop on startup if Redis is unreachable, since `initStream` runs before the HTTP server starts accepting traffic.
+
+**Postgres unavailable:**
+Both services will fail hard. Chat messages won't save and the consumer will throw on every event, leaving messages unacknowledged in the stream. On reconnect, `XPENDING` will allow the consumer to replay any unacknowledged messages — so logs are not lost, just delayed, as long as the stream entries haven't been evicted by `MAXLEN`.
+
+**LLM provider error:**
+If the provider throws before streaming starts, the backend catches the error and writes `data: {"error": "..."}` to the SSE stream. The frontend displays "Error: could not get a response." No partial message is saved. The Redis log event is still pushed with `status: 'error'` so the failure shows up in the dashboard error rate.
+
+**Partial stream / mid-stream failure:**
+If the connection drops mid-stream, the `for await` loop in the backend exits early. Whatever tokens accumulated in `fullReply` at that point are saved to the `Message` table as the assistant's response. This is a silent truncation — the user sees an incomplete reply with no error indicator. A production fix would track stream completion state and mark partial messages differently.
+
+**Consumer restart / duplicate processing:**
+If the consumer process crashes after writing to Postgres but before calling `XACK`, the message will be redelivered on restart. This means a given `InferenceLog` row could be inserted twice. There is no idempotency guard currently — adding an `upsert` keyed on `log.id` in `processLog` would make it safe to retry.
